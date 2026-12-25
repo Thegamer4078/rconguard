@@ -1,0 +1,75 @@
+# =====================================================================
+#  RconGuard — command firewall policy
+# =====================================================================
+# Applied to every remotely submitted command (/v1/command and
+# /v1/webhook/dispatch aliases). In-game commands typed by players or in
+# the local console are NEVER filtered: RconGuard guards remote ingress.
+
+firewall:
+  # ALLOWLIST (recommended): only commands matching `allow` run.
+  # DENYLIST: everything runs except what matches `deny`.
+  mode: ALLOWLIST
+
+  # Hard limit on command length after sanitization.
+  max-command-length: 256
+
+  # Reject chained/batched commands (`;`, `&&`, `||`, `|`, newline, `$(...)`,
+  # backticks) unless you explicitly allow chaining here. Keep it false.
+  allow-chaining: false
+
+  # ALWAYS denied, in both modes, even if matched by `allow`.
+  # Wildcards with `*` supported; matching is case-insensitive on the
+  # normalized command (leading "/" optional).
+  always-deny:
+    - "op *"
+    - "deop *"
+    - "stop"
+    - "restart"
+    - "reload"
+    - "ban-ip *"
+    - "pardon-ip *"
+    - "save-off"
+    - "execute *"
+    - "lp *"
+    - "luckperms *"
+    - "bukkit:*"
+    - "minecraft:op *"
+    - "*:*op *"
+
+  # Evaluated after `always-deny`.
+  allow:
+    - "list"
+    - "tps"
+    - "save-all"
+    - "save-on"
+    - "time set *"
+    - "weather *"
+    - "say *"
+    - "whitelist *"
+    - "kick *"
+    - "ban *"
+    - "difficulty *"
+
+  deny:
+    - "kill *"
+    - "summon *"
+    - "fill *"
+    - "clone *"
+    - "forceload *"
+    - "datapack *"
+    - "function *"
+
+  # If true, remote commands run only when at least one player is online
+  # (protects against unattended side effects like world edits).
+  require-online-player: false
+
+# ---------------------------------------------------------------------
+# Named aliases for POST /v1/webhook/dispatch
+# -------------------------------------------------------------------
+# A signed payload {\"action\": \"backup\"} maps to this command list; every
+# command still goes through the firewall above. Unknown actions -> 404.
+webhook-actions:
+  backup:
+    - "save-all"
+  announce:
+    - "say Remote message received"

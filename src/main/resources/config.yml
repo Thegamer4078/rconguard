@@ -1,0 +1,97 @@
+# =====================================================================
+#  RconGuard — configuration
+# =====================================================================
+# RconGuard is a firewall and audit logger for RCON and webhooks.
+# It cannot (and does not try to) replace the OS firewall: it hardens the
+# application layer. See docs/HARDENING.md for network-level isolation.
+
+# ---------------------------------------------------------------------
+# Startup hardening check for the NATIVE RCON of server.properties
+# ---------------------------------------------------------------------
+hardening:
+  enabled: true
+  # Warn if native RCON is enabled without restrictions. RconGuard never
+  # touches native RCON: it only inspects and advises. Use /rconguard status.
+
+# ---------------------------------------------------------------------
+# Optional internal HTTP endpoint for remote commands / webhooks
+# ---------------------------------------------------------------------
+# DISABLED BY DEFAULT. When enabled it binds to the given address only.
+# For production: keep bind-address on 127.0.0.1 (or a private interface)
+# and terminate TLS on a reverse proxy — see docs/HARDENING.md.
+webhook-server:
+  enabled: false
+  bind-address: "127.0.0.1"
+  port: 8765
+  # Only the paths listed here exist. Everything else answers 404.
+  exposed-endpoints:
+    - "/v1/command"
+    - "/v1/webhook/dispatch"
+  max-body-size-bytes: 8192
+  request-timeout-ms: 5000
+  # Worker threads for request handling (bounded executor).
+  worker-threads: 4
+  # Max commands dispatched but not yet executed on the main thread.
+  max-pending-dispatches: 8
+
+  # -------------------------------------------------------------------
+  # Authentication: HMAC-SHA256 request signing
+  # -------------------------------------------------------------------
+  # Secret(s) live in FILES, never in config.yml. Each entry maps a key id
+  # to a file containing the raw secret (>= 32 chars, single line).
+  # Request must send headers:
+  #   X-Key-Id      : key id (default: "default")
+  #   X-Timestamp   : unix epoch seconds
+  #   X-Nonce       : random uuid (replay protection)
+  #   X-Signature-256 : hex of HMAC-SHA256(secret, "v1:<ts>:<nonce>:<sha256hex(body)>")
+  #                     ("sha256=" prefix accepted)
+  auth:
+    keys:
+      default: "secret.key"          # resolved against plugins/RconGuard/
+    timestamp-tolerance-seconds: 30
+    nonce-cache-size: 10000          # recent nonces kept for replay detection
+
+  # -------------------------------------------------------------------
+  # IP/CIDR allowlist (IPv4 + IPv6), evaluated BEFORE payload parsing
+  # -------------------------------------------------------------------
+  ip-allowlist:
+    - "127.0.0.1"
+    - "::1"
+    # - "192.168.8.0/24"
+
+  # Rate limiting per source IP and per key id.
+  rate-limit:
+    per-second: 5
+    per-minute: 60
+
+# ---------------------------------------------------------------------
+# Outbound notifications for critical audit events (Discord/Slack/generic)
+# ---------------------------------------------------------------------
+outbound-webhook:
+  enabled: false
+  url: ""                            # e.g. Discord webhook URL
+  format: discord                    # discord | slack | generic
+  # Notify only for these decisions:
+  min-decision-severity: DENIED_POLICY
+  # Anti-spam: same (decision, subject) suppressed for N seconds;
+  # hard cap of notifications per minute.
+  cooldown-seconds: 60
+  max-per-minute: 10
+  # DENIED_AUTH events are only notified once there are at least this many
+  # within the cooldown window (brute-force signal).
+  denied-auth-threshold: 5
+
+# ---------------------------------------------------------------------
+# Audit log
+# ---------------------------------------------------------------------
+audit:
+  # JSON Lines under plugins/RconGuard/logs/ (audit-YYYY-MM-DD.jsonl).
+  format: jsonl                      # jsonl | text
+  # SHA-256 hash chain over entries (tamper detection). Slight I/O cost.
+  hash-chain: true
+  # Redaction applied to every logged command/string.
+  redaction:
+    mask-credentials: true           # password=..., token=..., key=..., ...
+    mask-emails: true
+    mask-ips: false                  # source_ip is logged separately anyway
+    custom-patterns: []              # extra regexes -> "***REDACTED***"

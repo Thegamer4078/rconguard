@@ -1,0 +1,19 @@
+name: RconGuard
+version: 1.0.0
+main: net.rconguard.plugin.RconGuardPlugin
+api-version: '1.21'
+authors: [RconGuard contributors]
+description: Firewall and audit logger for RCON and webhooks - signed remote commands, command policy, tamper-evident audit log.
+softdepend: []
+
+commands:
+  rconguard:
+    description: RconGuard admin command
+    usage: /rconguard <status|reload|test|tail>
+    permission: rconguard.admin
+    aliases: [rguard]
+
+permissions:
+  rconguard.admin:
+    description: Allows /rconguard management commands
+    default: op
