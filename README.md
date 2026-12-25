@@ -1,89 +1,177 @@
-# RconGuard
+<div align="center">
 
-**Firewall and audit logger for RCON and webhooks on Minecraft servers** (Paper / Purpur / Spigot, Java 21+).
+# 🔒 RconGuard
 
-RconGuard guards the **control plane** of your server: it warns you when the native RCON is exposed, offers an optional **HMAC-signed HTTP endpoint** for remote commands, enforces an **application-level command firewall**, and writes every remote command (allowed *and* blocked) to a **tamper-evident audit log**.
+**Firewall and audit logger for RCON & webhooks on Minecraft servers**
 
-> Pair it with [PermsGuard](https://github.com/permsguard/permsguard) — PermsGuard audits *what permissions exist* (static), RconGuard guards *who can send commands right now* (runtime).
+Who can reach your console? RconGuard answers, enforces and records it —
+with signed remote commands, an application-level command firewall and a
+tamper-evident audit log.
+
+[![Build](https://github.com/Thegamer4078/rconguard/actions/workflows/build.yml/badge.svg)](https://github.com/Thegamer4078/rconguard/actions/workflows/build.yml)
+![License](https://img.shields.io/badge/license-MIT-blue)
+![Java](https://img.shields.io/badge/Java-21-orange)
+![Minecraft](https://img.shields.io/badge/Paper%2FPurpur%2FSpigot-1.20.5%2B-green)
+![Tests](https://img.shields.io/badge/tests-40%20passing-brightgreen)
+
+</div>
+
+---
+
+## 🤔 What is this?
+
+Native Minecraft RCON has **no TLS** (password travels in cleartext), no
+per-client identity, no rate limiting and no command policy. If port 25575
+leaks, that's the whole server.
+
+**RconGuard is the defense-in-depth layer:**
 
 ```text
-[18:42:11 WARN]: [RconGuard] native RCON is ENABLED and bound to 0.0.0.0 (all interfaces)
-                  — set server-ip=127.0.0.1 or isolate port 25575 with an OS firewall
-
-POST /v1/command {"command": "op Hacker"}            -> 403 DENIED_POLICY (always-deny: op *)
-POST /v1/command {"command": "save-all"}             -> 200 {"decision": "ALLOWED", "dispatched": true}
-
-audit-2026-12-25.jsonl:
-{"timestamp_utc":"2026-12-25T17:42:12.310Z","event_id":"0f6c...","source_ip":"192.168.8.42",
- "endpoint":"/v1/command","auth_actor":"default","command_redacted":"op Hacker",
- "decision":"DENIED_POLICY","reason":"matches critical always-deny pattern: op *",
- "prev_hash":"9c41...","entry_hash":"1b7e..."}
+                              ┌──────────────────────────────┐
+signed HTTP request ────────► │  RconGuard                   │
+(HMAC-SHA256 + nonce)         │  1. IP allowlist             │
+                              │  2. rate limit               │
+                              │  3. HMAC verification        │
+                              │  4. command firewall         │
+                              │  5. audit + dispatch ──────► │ ──► main thread
+                              └──────────────────────────────┘
+                                        │ every decision
+                                        ▼
+                        audit-2026-12-25.jsonl (hash-chained)
 ```
 
-## Why
+> ⚠️ A plugin runs **inside** the server process — it cannot replace
+> `iptables`/`ufw`/Docker. Network isolation stays your job:
+> [docs/HARDENING.md](docs/HARDENING.md) has copy-paste rules for both layers.
 
-Native Minecraft RCON has **no TLS** (password in cleartext), no per-client identity, no rate limiting and no command policy. If the port leaks, that's the whole server. RconGuard is the defense-in-depth layer: network isolation stays on the OS (see [docs/HARDENING.md](docs/HARDENING.md)), and the application layer gets authentication, authorization, rate limits and forensic-quality logging.
-
-## Features
+## ✨ Features
 
 | Control | Detail |
 |---|---|
-| **RCON hardening check** | At startup reads `server.properties` and warns if native RCON is enabled without isolation (visible in `/rconguard status`) |
-| **Optional HTTP endpoint** | `com.sun.net.httpserver`, **off by default**, bound to `127.0.0.1`, only configured paths exist (everything else → 404/405), size-capped bodies, bounded executor with request timeout |
-| **HMAC-SHA256 auth** | `X-Signature-256` over `v1:<ts>:<nonce>:<sha256hex(body)>`, ±30 s timestamp window, **nonce replay cache**, secrets in files (never in config), constant-time comparison |
-| **IP/CIDR allowlist** | IPv4 + IPv6, evaluated **before** payload parsing; v4-mapped addresses normalized |
-| **Rate limiting** | Sliding window per source IP **and** per key id |
-| **Command firewall** | `ALLOWLIST` (recommended) or `DENYLIST` mode; critical commands (`op`, `stop`, `reload`, `lp`, …) **always denied**; chaining (`;`, `&&`, `$(…)`) blocked by default; length/control-char sanitization |
-| **Safe dispatch** | Policy-checked commands run on the **main thread** with a bounded pending-dispatch queue; `dry-run` mode evaluates without executing |
-| **Audit log** | Async JSONL, daily rotation, `timestamp_utc`, `event_id`, `source_ip`, `auth_actor`, `command_redacted`, `decision`, `reason`, optional **SHA-256 hash chain** (`prev_hash`/`entry_hash`) that survives restarts |
-| **Redaction** | Automatic masking of `password=`/`token=`/`Authorization`/emails (+ optional IPs and custom regexes) before logging |
-| **Outbound notifications** | Discord/Slack/generic webhook for critical events, with cooldown, per-minute cap, brute-force detection threshold and exponential backoff |
+| 🩺 **RCON hardening check** | reads `server.properties` at startup, warns if native RCON is exposed (`/rconguard status`) |
+| 🌐 **Optional HTTP endpoint** | **off by default**, binds `127.0.0.1`, only configured paths exist (rest → 404/405), body size caps, bounded executor |
+| 🔐 **HMAC-SHA256 auth** | `v1:<ts>:<nonce>:<sha256hex(body)>`, ±30 s window, **nonce replay cache**, secrets in files, constant-time compare |
+| 🌍 **IP/CIDR allowlist** | IPv4 + IPv6, evaluated **before** payload parsing |
+| 🚦 **Rate limiting** | sliding window per source IP **and** per key id |
+| 🧱 **Command firewall** | `ALLOWLIST` (recommended) / `DENYLIST`; critical commands **always denied**; chaining (`;`, `&&`, `$(…)`) blocked; length/control-char sanitization |
+| 🧵 **Safe dispatch** | policy-approved commands run on the **main thread**, bounded pending queue, `dry-run` mode |
+| 📜 **Audit log** | async JSONL, daily rotation, UUID per event, **SHA-256 hash chain** surviving restarts, automatic **redaction** of passwords/tokens/emails |
+| 📣 **Outbound notifications** | Discord/Slack/generic webhooks for critical events — cooldown, per-minute cap, brute-force detection, exponential backoff |
 
-## Commands
+## 📦 Installation tutorial
 
-| Command | Description |
+### Requirements
+
+| | |
 |---|---|
-| `/rconguard status` | Endpoint state, policy mode, allowed/denied counters, RCON warnings |
-| `/rconguard reload` | Reload and validate `config.yml` + `policies.yml` (invalid config keeps the previous one) |
-| `/rconguard test <command...>` | Evaluate a command against the firewall **without executing it** |
-| `/rconguard tail [n]` | Last `n` audit entries of today, color-coded by decision |
+| Server | Paper / Purpur / Spigot **1.20.5+** (api-version 1.21) |
+| Java | **21+** |
+| Dependencies | none (JDK HTTP stack + Gson, both provided by the server) |
 
-Permission: `rconguard.admin` (default: op). Alias: `/rguard`.
+### Step-by-step
 
-## Installation
+**1 — Get the jar**
 
-1. Requires **Java 21** (Paper 1.20.5+ / 1.21.x).
-2. Drop `RconGuard-1.0.0.jar` into `plugins/`.
-3. Restart. `config.yml` and `policies.yml` are generated.
-4. Review `/rconguard status`.
+- ⬇️ [Actions tab](https://github.com/Thegamer4078/rconguard/actions) → latest
+  **Build** run → `RconGuard-jar` artifact, or `mvn package` from source.
 
-The HTTP endpoint is **disabled by default**. To enable it:
+**2 — Drop it in `plugins/` and restart**
 
-```bash
-# generate a strong secret (>= 32 chars)
-openssl rand -base64 48 | tr -d '\n' > plugins/RconGuard/secret.key
-chmod 600 plugins/RconGuard/secret.key
+```text
+[02:10:13] [RconGuard] Enabling RconGuard v1.0.0
+[02:10:13] [WARN] [RconGuard] native RCON is ENABLED and bound to 0.0.0.0
+           — set server-ip=127.0.0.1 or isolate port 25585 with an OS firewall
+[02:10:13] [RconGuard] RconGuard enabled — /rconguard status for details
 ```
 
+👆 The warning above is **expected**: RconGuard immediately audits your
+`server.properties` and tells you what to isolate. It never touches native
+RCON itself.
+
+**3 — (optional) Enable the signed HTTP endpoint**
+
+Generate a secret (≥ 32 chars) — the secret lives in a **file**, never in the
+config:
+
+```bash
+openssl rand -base64 48 | tr -d '\n' > plugins/RconGuard/secret.key
+chmod 600 plugins/RconGuard/secret.key      # Linux; on Windows restrict ACLs
+```
+
+Then in `plugins/RconGuard/config.yml`:
+
 ```yaml
-# config.yml
 webhook-server:
-  enabled: true
-  bind-address: "127.0.0.1"   # or the reverse-proxy interface
+  enabled: true          # default: false
+  bind-address: "127.0.0.1"
   port: 8765
 ```
 
-## Sending a signed command
+And `/rconguard reload`.
 
-Canonical string: `v1:<timestamp>:<nonce>:<sha256hex(body)>`, signature = `HMAC-SHA256(secret, canonical)`.
+**4 — Check the state**
 
-**curl + openssl** (full script in [`examples/curl_example.sh`](examples/curl_example.sh)):
+```text
+/rconguard status
+[PermsGuard-style output]
+[RconGuard] === status ===
+[RconGuard] policy mode: ALLOWLIST | chaining: blocked | require-online: false
+[RconGuard] webhook endpoint: ON 127.0.0.1:8765
+[RconGuard] endpoints: [/v1/command, /v1/webhook/dispatch]
+[RconGuard]   - denied_policy: 2
+[RconGuard]   - allowed: 1
+```
+
+## ⌨️ Commands
+
+All commands require `rconguard.admin` (default: **op**).
+
+| Command | What it does |
+|---|---|
+| `/rconguard status` | endpoint state, active policy, ALLOWED/DENIED counters, RCON hardening warnings |
+| `/rconguard reload` | reload + **validate** `config.yml` and `policies.yml`; invalid config keeps the previous one |
+| `/rconguard test <command>` | evaluate a command against the firewall **without executing it** |
+| `/rconguard alerts` *(legacy alias)* | see `/rconguard status` — realtime alerts are always on when enabled |
+
+### `/rconguard test` — the policy playground
+
+```text
+/rconguard test op Steve
+[§c DENIED_POLICY] matches critical always-deny pattern: op *
+
+/rconguard test save-all
+[§a ALLOWED] allowlist match §7(nothing executed)
+```
+
+## 🌐 The signed HTTP API
+
+### Endpoints (only these exist)
+
+| Endpoint | Body | Behaviour |
+|---|---|---|
+| `POST /v1/command` | `{"command": "save-all", "dry-run": false}` | policy → dispatch on main thread |
+| `POST /v1/webhook/dispatch` | `{"action": "backup"}` | runs the named alias from `policies.yml` (still policy-checked) |
+| anything else | — | **404** / wrong method → **405** |
+
+### Request authentication
+
+Headers:
+
+| Header | Value |
+|---|---|
+| `X-Key-Id` | key id from `auth.keys` (default `default`) |
+| `X-Timestamp` | unix epoch seconds (±30 s tolerance) |
+| `X-Nonce` | random UUID — **replay protection** |
+| `X-Signature-256` | `sha256=` + hex of `HMAC-SHA256(secret, "v1:<ts>:<nonce>:<sha256hex(body)>")` |
+
+### Sign a request — bash
 
 ```bash
 BODY='{"command":"save-all","dry-run":false}'
 TS=$(date +%s); NONCE=$(uuidgen)
 BH=$(printf '%s' "$BODY" | openssl dgst -sha256 -hex | sed 's/^.*= //')
 SIG=$(printf 'v1:%s:%s:%s' "$TS" "$NONCE" "$BH" | openssl dgst -sha256 -hmac "$SECRET" -hex | sed 's/^.*= //')
+
 curl -sS -X POST http://127.0.0.1:8765/v1/command \
   -H "Content-Type: application/json" -H "X-Key-Id: default" \
   -H "X-Timestamp: $TS" -H "X-Nonce: $NONCE" -H "X-Signature-256: sha256=$SIG" \
@@ -91,57 +179,144 @@ curl -sS -X POST http://127.0.0.1:8765/v1/command \
 # {"decision": "ALLOWED", "dispatched": true}
 ```
 
-**Python** (full client in [`examples/signed_request.py`](examples/signed_request.py)):
+Full scripts: [`examples/curl_example.sh`](examples/curl_example.sh) and
+[`examples/signed_request.py`](examples/signed_request.py) (Python stdlib only).
 
-```python
-body = json.dumps({"command": "save-all", "dry-run": False})
-ts, nonce = str(int(time.time())), str(uuid.uuid4())
-canonical = f"v1:{ts}:{nonce}:{hashlib.sha256(body.encode()).hexdigest()}"
-sig = hmac.new(secret.encode(), canonical.encode(), hashlib.sha256).hexdigest()
+### Error codes
+
+| Status | Meaning |
+|---|---|
+| `200` | allowed / dispatched |
+| `400` | malformed JSON |
+| `401` | bad signature, stale timestamp, **replay**, unknown key |
+| `403` | IP not in allowlist / policy denied |
+| `404` | unknown endpoint or webhook action |
+| `405` | method not allowed |
+| `413` | body too large |
+| `429` | rate limit exceeded |
+| `503` | dispatch queue full |
+
+### Live test results (real server)
+
+```text
+op Hacker          -> 403 DENIED_POLICY (matches critical always-deny pattern: op *)
+save-all           -> 200 ALLOWED, dispatched  -> "Saving the game" in console
+replayed request   -> 401 replay detected (nonce already used)
+tampered body      -> 401 signature mismatch
+GET /v1/command    -> 405 method not allowed
+/v1/nope           -> 404 not found
 ```
 
-**Webhook actions** (`POST /v1/webhook/dispatch`, same signing, body `{"action": "backup"}`) run predefined command lists from `policies.yml` — every command still passes the firewall.
+## 🧱 Command firewall
 
-## Configuration
+`policies.yml` — the default posture:
 
-- [`config.yml`](src/main/resources/config.yml) — endpoint (off by default, bind address, exposed paths, body limits, timeouts), HMAC keys and tolerance, IP allowlist, rate limits, outbound notifications, audit + redaction settings
-- [`policies.yml`](src/main/resources/policies.yml) — firewall mode, `always-deny` critical patterns, allow/deny lists, chaining policy, webhook action aliases
+```yaml
+firewall:
+  mode: ALLOWLIST              # recommended; DENYLIST also supported
+  allow-chaining: false        # ';' '&&' '$(...)' '|' are rejected
+  always-deny:                 # denied in BOTH modes, even if allowlisted
+    - "op *"
+    - "deop *"
+    - "stop"
+    - "reload"
+    - "lp *"
+    - "luckperms *"
+    # ...
+  allow:
+    - "list"
+    - "save-all"
+    - "time set *"
+    - "say *"
+    # ...
+```
 
-## Audit log format
+> 💡 Use `/rconguard test <command>` to try rules without executing anything.
 
-`plugins/RconGuard/logs/audit-YYYY-MM-DD.jsonl`, one JSON object per line:
+## 📜 Audit log
+
+`plugins/RconGuard/logs/audit-YYYY-MM-DD.jsonl` — one JSON object per line:
 
 ```json
-{"timestamp_utc":"2026-12-25T17:42:12.310Z","event_id":"0f6c2f3e-...","source_ip":"192.168.8.42","endpoint":"/v1/command","auth_actor":"default","command_redacted":"op Hacker","decision":"DENIED_POLICY","reason":"matches critical always-deny pattern: op *","prev_hash":"9c41...","entry_hash":"1b7e..."}
+{"timestamp_utc":"2026-12-25T17:42:12.310Z",
+ "event_id":"0f6c2f3e-...","source_ip":"192.168.8.42","endpoint":"/v1/command",
+ "auth_actor":"default","command_redacted":"op Hacker","decision":"DENIED_POLICY",
+ "reason":"matches critical always-deny pattern: op *","prev_hash":"9c41...","entry_hash":"1b7e..."}
 ```
 
-The hash chain links every entry to the previous one (including across days and restarts): modifying any logged line breaks all subsequent hashes.
+- **Redaction** runs before writing: `password=`, `token=`, `Authorization:`,
+  emails (plus optional IPs and custom regexes) become `***REDACTED***`.
+- **Hash chain**: every `entry_hash` covers the previous one, including across
+  days and restarts — editing any logged line visibly breaks the chain.
 
-## Building from source
+## 📣 Outbound notifications
+
+```yaml
+outbound-webhook:
+  enabled: false
+  url: "https://discord.com/api/webhooks/..."
+  format: discord            # discord | slack | generic
+  denied-auth-threshold: 5   # only alert after N auth failures (brute-force signal)
+  cooldown-seconds: 60
+  max-per-minute: 10
+```
+
+## 🛡 Hardening — the complete picture
+
+| Layer | Tool | Guide |
+|---|---|---|
+| Network | `ufw` / `iptables` / Windows Firewall / Docker | [docs/HARDENING.md](docs/HARDENING.md) |
+| TLS | Nginx / Caddy reverse proxy (mTLS or IP restrict) | [docs/HARDENING.md](docs/HARDENING.md) |
+| Application | **RconGuard** (this plugin) | this page |
+
+## ❓ FAQ
+
+<details>
+<summary><b>Why not just use native RCON with a good password?</b></summary>
+
+No TLS, single shared password, no identity per caller, no policy, no log.
+RconGuard's endpoint gives you per-key identity, replay protection, command
+policy and a forensic-grade audit trail.
+</details>
+
+<details>
+<summary><b>Does it filter console or in-game commands?</b></summary>
+
+Never. Only <b>remote ingress</b> through the signed HTTP endpoints is
+filtered — admins at the console keep full power.
+</details>
+
+<details>
+<summary><b>Can I run it without enabling the HTTP endpoint?</b></summary>
+
+Yes — the hardening check and audit log work standalone; the endpoint is off
+by default.
+</details>
+
+## 🛠 Building from source
 
 ```bash
-git clone https://github.com/rconguard/rconguard.git
+git clone https://github.com/Thegamer4078/rconguard.git
 cd rconguard
-mvn package        # -> target/RconGuard-1.0.0.jar  (Java 21)
-mvn test           # unit tests: CIDR, HMAC, policy, redaction, rate limiter
+mvn package     # -> target/RconGuard-1.0.0.jar (Java 21)
+mvn test        # 40 unit tests
 ```
 
-## Compatibility & scope
-
-| | |
-|---|---|
-| Server | Paper / Purpur / Spigot 1.20.5+ (api-version 1.21), **Java 21** |
-| HTTP stack | JDK built-in `com.sun.net.httpserver` — zero extra dependencies |
-| TLS | terminate on a reverse proxy (Nginx/Caddy) or an SSH tunnel — see [docs/HARDENING.md](docs/HARDENING.md) |
-| Out of scope | OS-level network filtering (a plugin runs inside the server process) |
-
-## Roadmap
+## 🗺 Roadmap
 
 - [ ] Per-key rate metrics in `/rconguard status`
 - [ ] `GET /v1/status` signed read-only endpoint
-- [ ] HTTPS via keystore (without reverse proxy)
+- [ ] HTTPS via keystore (no reverse proxy)
 - [ ] mTLS client certificates
 
-## License
+## 🤝 Family
+
+| Plugin | Role |
+|---|---|
+| 🛡️ [PermsGuard](https://github.com/Thegamer4078/permsguard) | audits *what permissions exist* — reads RconGuard's audit log |
+| 🔒 **RconGuard** (this repo) | guards *who can send commands* |
+| 🧭 [CmdConflictDetector](https://github.com/Thegamer4078/cmdconflictdetector) | detects *command/alias conflicts* between plugins |
+
+## 📄 License
 
 [MIT](LICENSE)
